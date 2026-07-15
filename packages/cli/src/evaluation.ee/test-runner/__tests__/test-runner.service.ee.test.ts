@@ -3217,7 +3217,7 @@ describe('TestRunnerService', () => {
 			testCaseExecutionRepository.update.mockResolvedValue({ affected: 1 } as never);
 			Object.assign(testRunRepository, {
 				manager: {
-					transaction: jest
+					transaction: vi
 						.fn()
 						.mockImplementation(async (cb: (trx: unknown) => Promise<unknown>) => await cb({})),
 				},
