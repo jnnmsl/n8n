@@ -3258,7 +3258,7 @@ describe('TestRunnerService', () => {
 				.startTestRun(USER as never, WORKFLOW_ID, 1, {
 					rowIndices: [7],
 				})
-				.then(({ finished }) => finished);
+				.then(async ({ finished }) => await finished);
 
 			// Only 1 case run (+ 1 dataset trigger).
 			expect(workflowRunner.run).toHaveBeenCalledTimes(2);
@@ -3275,7 +3275,7 @@ describe('TestRunnerService', () => {
 				.startTestRun(USER as never, WORKFLOW_ID, 1, {
 					rowIndices: [2, 5],
 				})
-				.then(({ finished }) => finished);
+				.then(async ({ finished }) => await finished);
 
 			// 2 cases + 1 dataset trigger.
 			expect(workflowRunner.run).toHaveBeenCalledTimes(3);
@@ -3292,7 +3292,7 @@ describe('TestRunnerService', () => {
 				.startTestRun(USER as never, WORKFLOW_ID, 1, {
 					rowIndices: [1, 99],
 				})
-				.then(({ finished }) => finished);
+				.then(async ({ finished }) => await finished);
 
 			// Only row 1 is valid; 99 is out of range.
 			expect(workflowRunner.run).toHaveBeenCalledTimes(2);
@@ -3307,7 +3307,7 @@ describe('TestRunnerService', () => {
 				.startTestRun(USER as never, WORKFLOW_ID, 1, {
 					rowIndices: [],
 				})
-				.then(({ finished }) => finished);
+				.then(async ({ finished }) => await finished);
 
 			// All 3 rows should run.
 			expect(workflowRunner.run).toHaveBeenCalledTimes(4);
@@ -3322,7 +3322,7 @@ describe('TestRunnerService', () => {
 				.startTestRun(USER as never, WORKFLOW_ID, 1, {
 					rowIndices: [0, 3, 9],
 				})
-				.then(({ finished }) => finished);
+				.then(async ({ finished }) => await finished);
 
 			const payload = telemetry.track.mock.calls.find(
 				([e]) => e === 'Test run finished',
