@@ -11,6 +11,12 @@ import type { MetricCategory } from './evaluation.utils';
 // input/expected fields and ignored by runs — it exists only for the UI.
 export const TEST_CASE_NAME_COLUMN = 'caseName';
 
+// Name that keys the eval config + its data table. All writers and lookups MUST
+// use this helper: a mismatched truncation would make the exact-match config
+// lookup silently resolve the wrong config.
+export const getCanonicalEvaluationName = (workflowName?: string): string =>
+	`Evaluation: ${workflowName ?? 'workflow'}`.slice(0, 120);
+
 // Values must remain ChatHubLLMProvider members so JudgeSelection round-trips.
 export const LM_SUBNODE_TYPE_TO_CHATHUB_PROVIDER: Record<string, ChatHubLLMProvider> = {
 	'@n8n/n8n-nodes-langchain.lmChatOpenAi': 'openai',

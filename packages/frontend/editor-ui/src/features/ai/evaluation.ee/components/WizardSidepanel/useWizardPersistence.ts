@@ -31,7 +31,10 @@ import {
 import type { EvaluationConfigDto, UpsertEvaluationConfigDto } from '@n8n/api-types';
 import { useEvaluationStore } from '../../evaluation.store';
 import { useSliceInputs } from '../../composables/useSliceInputs';
-import { getExpectedFieldsForMetrics } from '../../evaluation.constants';
+import {
+	getCanonicalEvaluationName,
+	getExpectedFieldsForMetrics,
+} from '../../evaluation.constants';
 import { buildEvaluationConfigDto } from '../../composables/buildEvaluationConfigDto';
 
 export function useWizardPersistence() {
@@ -100,7 +103,7 @@ export function useWizardPersistence() {
 			return false;
 		}
 
-		const tableName = `Evaluation: ${wf.name ?? 'workflow'}`.slice(0, 120);
+		const tableName = getCanonicalEvaluationName(wf.name);
 		const configName = tableName;
 		let createdTableId: string | undefined;
 		let rowMutation:
@@ -303,7 +306,6 @@ export function useWizardPersistence() {
 		},
 	): Promise<void> {
 		const logRollbackFailure = (step: string, error: unknown) => {
-			// eslint-disable-next-line no-console
 			console.error(`[evaluations wizard] rollback ${step} failed`, error);
 		};
 

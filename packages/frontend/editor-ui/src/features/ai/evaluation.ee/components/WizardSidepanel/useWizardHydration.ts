@@ -15,6 +15,7 @@ import { listEvaluationConfigs } from '../../evaluation.api';
 import { useAiRootNodes } from '../../composables/useAiRootNodes';
 import {
 	CANNED_METRIC_EXPECTED_FIELDS,
+	getCanonicalEvaluationName,
 	LM_SUBNODE_TYPE_TO_CHATHUB_PROVIDER,
 	TEST_CASE_NAME_COLUMN,
 	type CannedMetricKey,
@@ -36,11 +37,9 @@ export function useWizardHydration() {
 	const locale = useI18n();
 
 	const isHydrating = ref(false);
-	// The single in-flight hydrate. Concurrent callers await the SAME promise
-	// instead of short-circuiting, so a caller that awaits `hydrate()` is
-	// guaranteed the store is fully hydrated (dataset rows applied) before it
-	// runs — otherwise a late `applyDatasetRowsToStore` could clobber inputs a
-	// caller set after its early-returning `hydrate()` resolved.
+	// Dedupe concurrent hydrate() calls onto one promise. Per-instance (not module
+	// scope) so it resets on remount/workflow switch — a shared guard would let
+	// workflow A's in-flight hydrate satisfy workflow B's call and leave B unhydrated.
 	let inFlight: Promise<void> | null = null;
 
 	async function hydrate(): Promise<void> {
@@ -65,7 +64,7 @@ export function useWizardHydration() {
 		isHydrating.value = true;
 		try {
 			const configs = await listEvaluationConfigs(rootStore.restApiContext, workflowId);
-			const canonical = `Evaluation: ${wf.name ?? 'workflow'}`.slice(0, 128);
+			const canonical = getCanonicalEvaluationName(wf.name);
 			const config = configs.find((c) => c.name === canonical) ?? configs[configs.length - 1];
 			if (!config) return;
 

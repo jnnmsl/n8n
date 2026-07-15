@@ -54,9 +54,8 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 		const datasetNamesByRow = ref<string[]>([]);
 		// The name of the case currently open in the detail view.
 		const caseName = ref<string>('');
-		// Whether the form should prefill input values from the resolved execution.
-		// A "start from scratch" case still derives its field shape from the last
-		// run but keeps the values blank, so this is turned off for it.
+		// Off for "start from scratch": the field shape still comes from the last
+		// run, but the values stay blank instead of being prefilled from it.
 		const prefillInputsFromExecution = ref(true);
 		// Tests panel navigation — which screen is visible.
 		// list: results list (index) · create: execution picker · detail: case form.
@@ -246,6 +245,9 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 			} else {
 				// Editing an existing row uses its saved data, never a seed execution.
 				seedExecution.value = null;
+				// Clear a row id carried over from a previously-open case — a stale id
+				// would make an edit/delete hit the WRONG row (re-resolved by index).
+				activeRowId.value = null;
 				// Load THIS row's saved input/expected values into the form. Without
 				// this the form keeps showing row 0 (the only row hydration seeds).
 				const rowInputs = datasetInputsByRow.value[index];

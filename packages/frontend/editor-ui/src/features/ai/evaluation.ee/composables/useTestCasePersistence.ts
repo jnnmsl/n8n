@@ -31,7 +31,11 @@ import {
 import type { EvaluationConfigDto, UpsertEvaluationConfigDto } from '@n8n/api-types';
 import { useEvaluationStore } from '../evaluation.store';
 import { useSliceInputs } from './useSliceInputs';
-import { getExpectedFieldsForMetrics, TEST_CASE_NAME_COLUMN } from '../evaluation.constants';
+import {
+	getCanonicalEvaluationName,
+	getExpectedFieldsForMetrics,
+	TEST_CASE_NAME_COLUMN,
+} from '../evaluation.constants';
 import { buildEvaluationConfigDto } from './buildEvaluationConfigDto';
 
 // ---------------------------------------------------------------------------
@@ -103,7 +107,7 @@ export function useTestCasePersistence() {
 		});
 		if (!dryRun.ok) return { ok: false, error: new Error(dryRun.reason) };
 
-		const tableName = `Evaluation: ${wf.name ?? 'workflow'}`.slice(0, 120);
+		const tableName = getCanonicalEvaluationName(wf.name);
 		const configName = tableName;
 		let createdTableId: string | undefined;
 		let rowMutation:
@@ -142,32 +146,23 @@ export function useTestCasePersistence() {
 				);
 				const insertedId = numericRowId(insertedRows[0]?.id);
 				rowMutation = { kind: 'insert', tableId: ensured.id, rowId: insertedId };
-				wizardStore.setActiveRow(appendIndex, insertedId ?? null);
+				// setActiveRow is deferred until the config commits (below) so a
+				// rollback of this insert can't strand the store on a deleted row.
 				resolvedIndex = appendIndex;
 			} else {
-				// EDIT path: update the row at activeRowIndex.
+				// EDIT path: update the row at activeRowIndex. One fetch yields both
+				// the row id (when not already known) and the prior data for rollback.
 				const n = wizardStore.activeRowIndex as number;
-				let rowId = wizardStore.activeRowId;
-				if (rowId === null) {
-					// Resolve the row id via the API.
-					const fetched = await getDataTableRowsApi(
-						rootStore.restApiContext,
-						ensured.id,
-						projectId,
-						{ skip: n, take: 1 },
-					);
-					const fetchedId = numericRowId(fetched.data[0]?.id);
-					if (fetchedId === undefined) {
-						throw new Error(`Could not resolve row id for index ${n}`);
-					}
-					rowId = fetchedId;
-				}
 				const priorFetch = await getDataTableRowsApi(
 					rootStore.restApiContext,
 					ensured.id,
 					projectId,
 					{ skip: n, take: 1 },
 				);
+				const rowId = wizardStore.activeRowId ?? numericRowId(priorFetch.data[0]?.id) ?? null;
+				if (rowId === null) {
+					throw new Error(`Could not resolve row id for index ${n}`);
+				}
 				const priorData: DataTableRow = stripBookkeeping(priorFetch.data[0] ?? {});
 				rowMutation = { kind: 'update', tableId: ensured.id, rowId, priorData };
 				await updateDataTableRowsApi(rootStore.restApiContext, ensured.id, rowId, row, projectId);
@@ -193,6 +188,10 @@ export function useTestCasePersistence() {
 				createdConfigId = ensuredConfig.id;
 			} else {
 				priorConfigSnapshot = { id: ensuredConfig.id, payload: ensuredConfig.priorPayload };
+			}
+			// Row + config committed: safe to point the store at the inserted row.
+			if (rowMutation?.kind === 'insert') {
+				wizardStore.setActiveRow(resolvedIndex, rowMutation.rowId ?? null);
 			}
 			return { ok: true, configId: ensuredConfig.id, resolvedIndex, isNewCase };
 		} catch (error) {
@@ -311,7 +310,7 @@ export function useTestCasePersistence() {
 			requiredColumns.push({ name, type: 'string' as const });
 		}
 
-		const tableName = `Evaluation: ${wf.name ?? 'workflow'}`.slice(0, 120);
+		const tableName = getCanonicalEvaluationName(wf.name);
 		try {
 			const ensured = await ensureDataTable(tableName, projectId, requiredColumns);
 			const built = buildEvaluationConfigDto({
@@ -332,7 +331,10 @@ export function useTestCasePersistence() {
 			const ensuredConfig = await ensureConfig(workflowId, { ...built.dto, name: tableName });
 			return ensuredConfig.id;
 		} catch (error) {
-			if (!opts?.silent) showPersistError(error);
+			// `silent` skips the toast (debounced auto-save) but still leaves a trace —
+			// an invisible save error is otherwise impossible to diagnose.
+			if (opts?.silent) console.warn('[evaluations] silent saveConfig failed', error);
+			else showPersistError(error);
 			return null;
 		}
 	}
@@ -358,7 +360,7 @@ export function useTestCasePersistence() {
 		let configId: string;
 		try {
 			const configs = await listEvaluationConfigs(rootStore.restApiContext, workflowId);
-			const canonicalName = `Evaluation: ${wf.name ?? 'workflow'}`.slice(0, 120);
+			const canonicalName = getCanonicalEvaluationName(wf.name);
 			const config = configs.find((c) => c.name === canonicalName) ?? configs[configs.length - 1];
 			if (!config) {
 				toast.showError(
@@ -409,7 +411,7 @@ export function useTestCasePersistence() {
 		isPersisting.value = true;
 		try {
 			const configs = await listEvaluationConfigs(rootStore.restApiContext, workflowId);
-			const canonicalName = `Evaluation: ${wf.name ?? 'workflow'}`.slice(0, 120);
+			const canonicalName = getCanonicalEvaluationName(wf.name);
 			const config = configs.find((c) => c.name === canonicalName) ?? configs[configs.length - 1];
 			if (!config || config.datasetSource !== 'data_table') {
 				throw new Error('No data table found for this evaluation');
@@ -536,7 +538,6 @@ export function useTestCasePersistence() {
 		},
 	): Promise<void> {
 		const logRollbackFailure = (step: string, error: unknown) => {
-			// eslint-disable-next-line no-console
 			console.error(`[evaluations] rollback ${step} failed`, error);
 		};
 

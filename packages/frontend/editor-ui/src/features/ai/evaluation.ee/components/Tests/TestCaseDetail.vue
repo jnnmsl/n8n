@@ -61,6 +61,9 @@ const sliceInputs = useSliceInputs();
 const hasUnsavedEdits = ref(false);
 
 const scheduleSave = useDebounceFn(async () => {
+	// `useDebounceFn` can't be cancelled — honour the flag so navigating away or
+	// deleting (which clear it) stops a queued save hitting a deleted/shifted row.
+	if (!hasUnsavedEdits.value) return;
 	const ok = await saveCase({ silent: true });
 	if (ok) hasUnsavedEdits.value = false;
 }, getDebounceTime(DEBOUNCE_TIME.API.AUTOSAVE));

@@ -251,12 +251,15 @@ describe('wizardSidepanel.store', () => {
 		expect(store.activeRowId).toBeNull();
 	});
 
-	it('openDetail(index) with a non-null index does NOT clear activeRowId', () => {
+	it('openDetail(index) clears activeRowId so persistence re-resolves by index', () => {
 		const store = useEvaluationsWizardSidepanelStore();
-		store.setActiveRow(2, 99);
+		// A stale id carried over from a previously-open case (here row 5) must not
+		// leak into a different case — otherwise an edit/delete would hit the wrong
+		// row. openDetail clears it so the id is re-resolved from the index.
+		store.setActiveRow(5, 99);
 		store.openDetail(2);
-		// activeRowId should remain 99 — only null index clears it
-		expect(store.activeRowId).toBe(99);
+		expect(store.activeRowIndex).toBe(2);
+		expect(store.activeRowId).toBeNull();
 	});
 
 	it('setPendingSeedExecution stores the seed and reset() preserves it (cross-view handoff)', () => {

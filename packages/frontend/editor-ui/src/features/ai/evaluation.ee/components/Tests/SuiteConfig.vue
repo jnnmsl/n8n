@@ -63,10 +63,9 @@ function removeMetric(key: CannedMetricKey) {
 	if (selectedMetricKeys.value.includes(key)) wizardStore.toggleMetric(key);
 }
 
-// Picking a node here always means "this is the node under test": force
-// single-node mode so the selection is used as the end node. Otherwise a config
-// hydrated into slice mode (e.g. after the previous target node was replaced)
-// would ignore `aiNodeName` and keep re-saving the old, stale node.
+// A pick here means "this is the node under test", so force single-node mode: a
+// slice-mode-hydrated config (e.g. after the old target node was replaced) would
+// otherwise ignore aiNodeName and keep re-saving the stale node.
 function onSelectNode(name: string) {
 	wizardStore.setAiNodeName(name);
 	wizardStore.exitSliceMode();
