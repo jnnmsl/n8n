@@ -677,4 +677,35 @@ describe('useTestCasePersistence', () => {
 			expect(mocks.showError).toHaveBeenCalled();
 		});
 	});
+
+	describe('deleteCase', () => {
+		it('deletes the row and emits telemetry', async () => {
+			mocks.listEvaluationConfigs.mockResolvedValue([
+				{
+					id: 'cfg-1',
+					name: 'Evaluation: My Workflow',
+					datasetSource: 'data_table',
+					datasetRef: { dataTableId: 'tbl-1' },
+				},
+			]);
+			mocks.activeRowIndex = 2;
+			mocks.activeRowId = 5;
+			mocks.deleteDataTableRowsApi.mockResolvedValue(true);
+
+			const { deleteCase } = useTestCasePersistence();
+			const result = await deleteCase();
+
+			expect(result).toBe(true);
+			expect(mocks.deleteDataTableRowsApi).toHaveBeenCalledWith(
+				mocks.restApiContext,
+				'tbl-1',
+				[5],
+				'proj-456',
+			);
+			expect(mocks.track).toHaveBeenCalledWith('User deleted evaluation test case', {
+				workflow_id: 'wf-123',
+				row_index: 2,
+			});
+		});
+	});
 });

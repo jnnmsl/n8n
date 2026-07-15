@@ -7,6 +7,7 @@ import { useEvaluationsWizardSidepanelStore } from '../wizardSidepanel.store';
 
 const mockFetchExecution = vi.fn();
 const mockFetchExecutions = vi.fn();
+const mockTrack = vi.fn();
 
 vi.mock('@/features/execution/executions/executions.store', () => ({
 	useExecutionsStore: () => ({
@@ -17,6 +18,10 @@ vi.mock('@/features/execution/executions/executions.store', () => ({
 
 vi.mock('@/app/stores/workflowDocument.store', () => ({
 	injectWorkflowDocumentStore: () => ({ value: { workflowId: 'wf-1' } }),
+}));
+
+vi.mock('@/app/composables/useTelemetry', () => ({
+	useTelemetry: () => ({ track: mockTrack }),
 }));
 
 vi.mock('@/app/composables/useWorkflowId', async () => {
@@ -43,6 +48,7 @@ describe('useCreateCaseFromExecution', () => {
 		setActivePinia(createTestingPinia({ stubActions: false }));
 		mockFetchExecution.mockReset().mockResolvedValue(execution);
 		mockFetchExecutions.mockReset().mockResolvedValue({ results: [] });
+		mockTrack.mockReset();
 	});
 
 	it('seeds a new case from an execution and opens the detail', () => {
@@ -56,6 +62,11 @@ describe('useCreateCaseFromExecution', () => {
 		expect(store.expectedValues.expectedAnswer).toBe('the answer');
 		expect(store.viewMode).toBe('detail');
 		expect(store.activeRowIndex).toBeNull();
+		expect(mockTrack).toHaveBeenCalledWith('User created evaluation test case', {
+			workflow_id: 'wf-1',
+			source: 'execution',
+			execution_id: 'exec-1',
+		});
 	});
 
 	it('fetches the execution by id then seeds', async () => {
@@ -98,6 +109,10 @@ describe('useCreateCaseFromExecution', () => {
 		expect(store.expectedValues).toEqual({});
 		expect(store.viewMode).toBe('detail');
 		expect(store.activeRowIndex).toBeNull();
+		expect(mockTrack).toHaveBeenCalledWith('User created evaluation test case', {
+			workflow_id: 'wf-1',
+			source: 'manual',
+		});
 	});
 
 	it('start-from-scratch still opens a blank case when there is no prior run', async () => {

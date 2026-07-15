@@ -427,6 +427,10 @@ export function useTestCasePersistence() {
 			if (rowId === null) throw new Error(`Could not resolve row id for index ${rowIndex}`);
 
 			await deleteDataTableRowsApi(rootStore.restApiContext, tableId, [rowId], projectId);
+			telemetry.track('User deleted evaluation test case', {
+				workflow_id: workflowId,
+				row_index: rowIndex,
+			});
 			return true;
 		} catch (error) {
 			showPersistError(error);

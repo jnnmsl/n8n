@@ -1,6 +1,7 @@
 import type { IExecutionResponse } from '@/features/execution/executions/executions.types';
 import { useExecutionsStore } from '@/features/execution/executions/executions.store';
 import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store';
+import { useTelemetry } from '@/app/composables/useTelemetry';
 import { useEvaluationsWizardSidepanelStore } from '../wizardSidepanel.store';
 import { readFirstOutputItem } from './useSliceInputs';
 import { extractAnswerText } from '../evaluation.utils';
@@ -16,6 +17,7 @@ export function useCreateCaseFromExecution() {
 	const wizardStore = useEvaluationsWizardSidepanelStore();
 	const executionsStore = useExecutionsStore();
 	const workflowDocumentStore = injectWorkflowDocumentStore();
+	const telemetry = useTelemetry();
 
 	function createFromExecution(execution: IExecutionResponse): void {
 		// Reset the form, then let useSliceInputs resolve inputs from this
@@ -32,6 +34,12 @@ export function useCreateCaseFromExecution() {
 		wizardStore.expectedValues = answer ? { expectedAnswer: answer } : {};
 
 		wizardStore.openDetail(null);
+
+		telemetry.track('User created evaluation test case', {
+			workflow_id: workflowDocumentStore.value?.workflowId ?? null,
+			source: 'execution',
+			execution_id: execution.id ?? null,
+		});
 	}
 
 	async function createFromExecutionId(executionId: string): Promise<boolean> {
@@ -53,6 +61,11 @@ export function useCreateCaseFromExecution() {
 		wizardStore.setPrefillInputsFromExecution(false);
 		wizardStore.setSeedExecution(await resolveLastUserExecution());
 		wizardStore.openDetail(null);
+
+		telemetry.track('User created evaluation test case', {
+			workflow_id: workflowDocumentStore.value?.workflowId ?? null,
+			source: 'manual',
+		});
 	}
 
 	/**
