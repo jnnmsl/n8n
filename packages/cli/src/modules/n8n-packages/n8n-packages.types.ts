@@ -16,6 +16,7 @@ export type { WorkflowPublishingOutcome } from './entities/workflow/workflow-pub
 
 export type CredentialMatchingMode = 'id-only' | 'name-and-type' | 'type-only';
 export type CredentialMissingMode = 'must-preexist' | 'create-stub';
+export type MissingWorkflowDependencyPolicy = 'fail' | 'include-in-package' | 'reference-only';
 
 export type PackageFailureReason = 'access-denied' | 'entity-not-found' | 'blocked' | 'validation';
 

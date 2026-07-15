@@ -15,7 +15,11 @@ import { PackageExportBlockedError } from './entities/package-export.errors';
 import { ProjectExporter } from './entities/project/project.exporter';
 import { mergeRequirements } from './entities/requirements.types';
 import { PackageWorkflowRequirementValidator } from './entities/workflow/package-workflow-requirement.validator';
+import { StaticWorkflowDependencyExporter } from './entities/workflow/static-workflow-dependency.exporter';
+import { StaticWorkflowDependencyResolver } from './entities/workflow/static-workflow-dependency-resolver';
+import type { ExportedWorkflowDependencySeed } from './entities/workflow/static-workflow-dependency-resolver';
 import { WorkflowExporter } from './entities/workflow/workflow.exporter';
+import { PackageExportBlockedError } from './entities/package-export.errors';
 import { TarPackageReader } from './io/tar/tar-package-reader';
 import { TarPackageWriter } from './io/tar/tar-package-writer';
 import { PackageImportConfig } from './n8n-packages.config';
@@ -48,6 +52,8 @@ export class N8nPackagesService {
 		private readonly workflowPackageImporter: WorkflowPackageImporter,
 		private readonly eventService: EventService,
 		private readonly workflowRequirementValidator: PackageWorkflowRequirementValidator,
+		private readonly staticWorkflowDependencyResolver: StaticWorkflowDependencyResolver,
+		private readonly staticWorkflowDependencyExporter: StaticWorkflowDependencyExporter,
 	) {}
 
 	async exportPackage(request: ExportPackageRequest): Promise<Readable> {
@@ -98,22 +104,65 @@ export class N8nPackagesService {
 					})
 				: undefined;
 
-		const requirements = mergeRequirements(
-			workflowExportResult?.requirements,
-			folderExportResult?.requirements,
-			projectExportResult?.requirements,
-		);
-
-		const allFolders = [
+		const allFoldersBeforeAutoAdd = [
 			...(folderExportResult?.entries ?? []),
 			...(projectExportResult?.folderEntries ?? []),
 		];
-
-		const allWorkflowsInPackage = [
+		const allProjectsBeforeAutoAdd = [...(projectExportResult?.entries ?? [])];
+		const allWorkflowsBeforeAutoAdd = [
 			...(workflowExportResult?.entries ?? []),
 			...(folderExportResult?.workflowEntries ?? []),
 			...(projectExportResult?.workflowEntries ?? []),
 		];
+
+		const dependencyPolicy = request.missingWorkflowDependencyPolicy ?? 'fail';
+		if (dependencyPolicy === 'reference-only') {
+			throw new PackageExportBlockedError(
+				'Reference-only static sub-workflow dependencies are not supported. Export aborted.',
+			);
+		}
+
+		const autoAddExportResult =
+			dependencyPolicy === 'include-in-package'
+				? this.staticWorkflowDependencyExporter.export({
+						writer,
+						dependencies: (
+							await this.staticWorkflowDependencyResolver.resolve({
+								user: request.user,
+								seeds: this.buildWorkflowDependencySeeds({
+									topLevelWorkflows: workflowExportResult?.entries ?? [],
+									folderWorkflows: folderExportResult?.workflowEntries ?? [],
+									projectWorkflows: projectExportResult?.workflowEntries ?? [],
+								}),
+							})
+						).autoAddedWorkflows,
+						existingWorkflowEntries: allWorkflowsBeforeAutoAdd,
+						existingFolderEntries: allFoldersBeforeAutoAdd,
+						existingProjectEntries: allProjectsBeforeAutoAdd,
+						projectTargetsById: projectExportResult?.projectTargetsById,
+					})
+				: undefined;
+
+		const requirements = mergeRequirements(
+			workflowExportResult?.requirements,
+			folderExportResult?.requirements,
+			projectExportResult?.requirements,
+			autoAddExportResult?.requirements,
+		);
+
+		const allFolders = this.dedupeManifestEntries([
+			...allFoldersBeforeAutoAdd,
+			...(autoAddExportResult?.folderEntries ?? []),
+		]);
+		const allProjects = this.dedupeManifestEntries([
+			...allProjectsBeforeAutoAdd,
+			...(autoAddExportResult?.projectEntries ?? []),
+		]);
+
+		const allWorkflowsInPackage = this.dedupeManifestEntries([
+			...allWorkflowsBeforeAutoAdd,
+			...(autoAddExportResult?.workflowEntries ?? []),
+		]);
 
 		await this.workflowRequirementValidator.validateStaticSubWorkflowsIncluded(
 			request.user,
@@ -125,7 +174,8 @@ export class N8nPackagesService {
 			requirements: requirements.credentials,
 			writer,
 			// Routes project-owned credentials into their project namespace; others stay top-level.
-			projectTargetsById: projectExportResult?.projectTargetsById,
+			projectTargetsById:
+				autoAddExportResult?.projectTargetsById ?? projectExportResult?.projectTargetsById,
 		});
 
 		const dataTableExportResult = await this.dataTableExporter.export({
@@ -133,7 +183,8 @@ export class N8nPackagesService {
 			requirements: requirements.dataTables,
 			writer,
 			// Routes project-owned data tables into their project namespace; others stay top-level.
-			projectTargetsById: projectExportResult?.projectTargetsById,
+			projectTargetsById:
+				autoAddExportResult?.projectTargetsById ?? projectExportResult?.projectTargetsById,
 		});
 
 		const manifestRequirements = this.buildManifestRequirements(
@@ -152,7 +203,7 @@ export class N8nPackagesService {
 			...(manifestRequirements ? { requirements: manifestRequirements } : {}),
 			...(allWorkflowsInPackage.length > 0 ? { workflows: allWorkflowsInPackage } : {}),
 			...(allFolders.length > 0 ? { folders: allFolders } : {}),
-			...(projectExportResult?.entries ? { projects: projectExportResult.entries } : {}),
+			...(allProjects.length > 0 ? { projects: allProjects } : {}),
 		});
 
 		writer.writeFile('manifest.json', JSON.stringify(manifest, null, '\t'));
@@ -193,6 +244,37 @@ export class N8nPackagesService {
 	filterWorkflowsAlreadyInFolders(workflowsInFolders: ManifestEntry[] = [], workflowIds: string[]) {
 		const folderWorkflowIds = new Set(workflowsInFolders.map((entry) => entry.id) ?? []);
 		return workflowIds.filter((id) => !folderWorkflowIds.has(id));
+	}
+
+	private buildWorkflowDependencySeeds(options: {
+		topLevelWorkflows: ManifestEntry[];
+		folderWorkflows: ManifestEntry[];
+		projectWorkflows: ManifestEntry[];
+	}): ExportedWorkflowDependencySeed[] {
+		return [
+			...options.topLevelWorkflows.map((entry) => ({
+				workflowId: entry.id,
+				origin: 'top-level' as const,
+			})),
+			...options.folderWorkflows.map((entry) => ({
+				workflowId: entry.id,
+				origin: 'folder' as const,
+			})),
+			...options.projectWorkflows.map((entry) => ({
+				workflowId: entry.id,
+				origin: 'project' as const,
+			})),
+		];
+	}
+
+	private dedupeManifestEntries(entries: ManifestEntry[]): ManifestEntry[] {
+		const byId = new Map<string, ManifestEntry>();
+		for (const entry of entries) {
+			if (!byId.has(entry.id)) {
+				byId.set(entry.id, entry);
+			}
+		}
+		return [...byId.values()];
 	}
 
 	private buildManifestRequirements(
