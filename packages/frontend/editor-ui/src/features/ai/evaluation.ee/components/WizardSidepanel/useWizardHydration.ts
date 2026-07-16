@@ -52,8 +52,10 @@ export function useWizardHydration() {
 		}
 		inFlightWorkflowId = workflowId;
 		inFlight = doHydrate().finally(() => {
-			inFlight = null;
-			inFlightWorkflowId = undefined;
+			if (inFlightWorkflowId === workflowId) {
+				inFlight = null;
+				inFlightWorkflowId = undefined;
+			}
 		});
 		await inFlight;
 	}
