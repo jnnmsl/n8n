@@ -10,7 +10,13 @@ import type { IExecutionResponse } from '@/features/execution/executions/executi
 import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store';
 import { CANNED_METRICS, cannedMetricLabelKey, getErrorBaseKey } from '../../evaluation.constants';
 import {
+	casePassed,
 	extractCaseAnswer,
+	formatDuration,
+	formatMetricPercent,
+	formatMetricRawScore,
+	formatShortDateTime,
+	formatTokens,
 	getMetricCategory,
 	getOperationalMetricEntries,
 	getUserDefinedMetricNames,
@@ -70,14 +76,7 @@ const runNumber = computed(() => workflowRuns.value.length);
 const runDateLabel = computed(() => {
 	const run = latestRun.value;
 	if (!run) return '';
-	const d = new Date(run.runAt ?? run.createdAt);
-	const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-	const time = d.toLocaleTimeString(undefined, {
-		hour: '2-digit',
-		minute: '2-digit',
-		hour12: false,
-	});
-	return `${date} ${time}`;
+	return formatShortDateTime(run.runAt ?? run.createdAt);
 });
 
 // This row's case execution within the latest run.
@@ -120,13 +119,22 @@ const metricBadges = computed<MetricBadge[]>(() => {
 		const value = metrics[key];
 		const canned = CANNED_METRICS.find((m) => m.key === key);
 		const label = canned ? locale.baseText(cannedMetricLabelKey(canned)) : key;
-		const isAiJudged = getMetricCategory(key) === 'aiBased';
-		if (isAiJudged) {
-			const score = Math.round(value);
-			return { key, label, text: `${score}/5`, passed: score >= 3 };
+		const category = getMetricCategory(key);
+		if (category === 'aiBased') {
+			// AI judges grade 1–5; ≥3/5 reads as "acceptable" for the at-a-glance
+			// badge colour. No other surface renders AI pass/fail, so this
+			// card-local threshold can't disagree with one.
+			return { key, label, text: formatMetricRawScore(value, { category }), passed: value >= 3 };
 		}
-		const pct = Math.round(value * 100);
-		return { key, label, text: `${pct}%`, passed: value >= 0.5 };
+		// Deterministic checks pass only on a perfect score, via the shared
+		// `casePassed` — so a case can't read "pass" here yet "fail" on the run
+		// detail / wizard, which use the same helper.
+		return {
+			key,
+			label,
+			text: formatMetricPercent(value, { category }),
+			passed: casePassed(value),
+		};
 	});
 });
 
@@ -135,19 +143,13 @@ const operationalMetrics = computed<Array<{ key: string; label: string; text: st
 	return getOperationalMetricEntries(caseExecution.value?.metrics).map(({ key, value }) => {
 		const label = OPERATIONAL_LABEL[key] ? locale.baseText(OPERATIONAL_LABEL[key]) : key;
 		const text =
-			key === 'executionTime'
-				? value >= 1000
-					? `${(value / 1000).toFixed(1)}s`
-					: `${Math.round(value)}ms`
-				: String(Math.round(value));
+			key === 'executionTime' ? formatDuration(value) : formatTokens(value, { withUnit: false });
 		return { key, label, text };
 	});
 });
 
 // The node under test whose output is the case's answer.
-const endNodeName = computed(
-	() => (wizardStore.isSliceMode ? wizardStore.endNodeName : wizardStore.aiNodeName) || '',
-);
+const endNodeName = computed(() => wizardStore.answerNodeName);
 
 // The compiled config run has no setOutputs node, so `caseExecution.outputs` is
 // empty; the real answer is the end node's output in the run. Fetch the full

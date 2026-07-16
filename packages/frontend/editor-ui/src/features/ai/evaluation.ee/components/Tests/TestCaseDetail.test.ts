@@ -65,11 +65,15 @@ vi.mock('@/app/stores/workflowDocument.store', () => ({
 }));
 
 const mockPersistAndRunCase = vi.fn().mockResolvedValue(true);
+const mockSaveCase = vi.fn().mockResolvedValue(true);
+const mockDeleteCase = vi.fn().mockResolvedValue(true);
 const mockIsPersisting = ref(false);
 
 vi.mock('../../composables/useTestCasePersistence', () => ({
 	useTestCasePersistence: () => ({
 		persistAndRunCase: mockPersistAndRunCase,
+		saveCase: mockSaveCase,
+		deleteCase: mockDeleteCase,
 		runAll: vi.fn().mockResolvedValue(true),
 		isPersisting: mockIsPersisting,
 	}),
@@ -103,6 +107,8 @@ function setup() {
 describe('TestCaseDetail', () => {
 	beforeEach(() => {
 		mockPersistAndRunCase.mockReset().mockResolvedValue(true);
+		mockSaveCase.mockReset().mockResolvedValue(true);
+		mockDeleteCase.mockReset().mockResolvedValue(true);
 		mockIsPersisting.value = false;
 	});
 
@@ -127,6 +133,27 @@ describe('TestCaseDetail', () => {
 		const { getByTestId } = renderComponent();
 		await userEvent.click(getByTestId('tests-detail-breadcrumb-root'));
 		expect(store.viewMode).toBe('list');
+	});
+
+	it('flushes a pending edit before starting a new case', async () => {
+		const store = setup();
+		store.aiNodeName = 'Darwin';
+		// Editing an existing row, with other rows present so the "add case" CTA shows.
+		store.setActiveRow(1, 10);
+		store.datasetInputsByRow = [{ query: 'a' }, { query: 'b' }];
+		const { getByTestId } = renderComponent();
+
+		// Make an edit so a debounced auto-save is pending.
+		const textarea = getByTestId('tests-detail-input-query').querySelector('textarea');
+		await userEvent.type(textarea as HTMLElement, 'x');
+
+		await userEvent.click(getByTestId('tests-detail-create-case'));
+
+		// The pending edit is flushed (saved against the current row) before the
+		// view switches, so the queued save can't re-insert it as a stray row once
+		// the new case sets activeRowIndex to null.
+		expect(mockSaveCase).toHaveBeenCalledWith({ silent: true });
+		expect(store.viewMode).toBe('create');
 	});
 
 	it('renders the correctness metric with an expected-answer field by default', () => {

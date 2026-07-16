@@ -8,6 +8,7 @@ import { useEvaluationsWizardSidepanelStore } from '../../wizardSidepanel.store'
 // surviving teardown have caused post-teardown rejections on Node 24.
 const { mocks } = vi.hoisted(() => ({
 	mocks: {
+		workflowId: 'workflow-id' as string | undefined,
 		allNodes: [] as Array<{ name: string; type: string }>,
 		isNewWorkflow: false,
 		showError: vi.fn(),
@@ -22,7 +23,7 @@ vi.mock('@/app/stores/workflowDocument.store', () => ({
 	injectWorkflowDocumentStore: () => ({
 		value: {
 			get workflowId() {
-				return 'workflow-id';
+				return mocks.workflowId;
 			},
 			get name() {
 				return 'My Workflow';
@@ -109,6 +110,7 @@ function makeConfig(overrides: Partial<EvaluationConfigDto> = {}): EvaluationCon
 describe('useWizardHydration', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia());
+		mocks.workflowId = 'workflow-id';
 		mocks.allNodes = [
 			{ name: 'Trigger', type: 'n8n-nodes-base.manualTrigger' },
 			{ name: 'Pre-process', type: 'n8n-nodes-base.set' },
@@ -155,6 +157,24 @@ describe('useWizardHydration', () => {
 		// Once settled, a later call starts a fresh run.
 		await hydrate();
 		expect(mocks.listEvaluationConfigs).toHaveBeenCalledTimes(2);
+	});
+
+	it('discards hydration results when the workflow switches mid-flight', async () => {
+		// The active workflow changes while the config request is in flight.
+		mocks.listEvaluationConfigs.mockImplementation(async () => {
+			mocks.workflowId = 'other-workflow-id';
+			return [makeConfig()];
+		});
+		mocks.getDataTableRowsApi.mockResolvedValue({ count: 1, data: [{ id: 1, question: 'q1' }] });
+
+		const store = useEvaluationsWizardSidepanelStore();
+		const { hydrate } = useWizardHydration();
+		await hydrate();
+
+		// Config + rows belonged to the previous workflow — neither is applied, and
+		// the now-stale dataset fetch is skipped.
+		expect(store.inputs).toEqual({});
+		expect(mocks.getDataTableRowsApi).not.toHaveBeenCalled();
 	});
 
 	describe('restoring the last run', () => {

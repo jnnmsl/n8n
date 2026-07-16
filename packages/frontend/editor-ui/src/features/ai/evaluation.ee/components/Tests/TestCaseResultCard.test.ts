@@ -92,6 +92,28 @@ describe('TestCaseResultCard', () => {
 		expect(getByTestId('tests-result-badge-0-correctness')).toBeInTheDocument();
 	});
 
+	it('fails a deterministic metric below a perfect score (matches shared casePassed)', () => {
+		setup();
+		const evaluationStore = useEvaluationStore();
+		evaluationStore.testCaseExecutionsById = {
+			c1: {
+				id: 'c1',
+				testRunId: 'run1',
+				status: 'success',
+				runIndex: 0,
+				metrics: { stringSimilarity: 0.7 },
+				outputs: {},
+			},
+		} as never;
+
+		const { getByTestId } = renderComponent({ props: { index: 0 } });
+		const badge = getByTestId('tests-result-badge-0-stringSimilarity');
+		// 0.7 isn't perfect → fail, the same rule the run detail / wizard apply, so
+		// a case can't read pass here and fail there.
+		expect(badge.className).toContain('badgeFail');
+		expect(badge.textContent).toContain('70%');
+	});
+
 	it('expands to show the input definition and output', async () => {
 		setup();
 		const { getByTestId, queryByText, findByText } = renderComponent({ props: { index: 0 } });

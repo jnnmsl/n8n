@@ -1,19 +1,13 @@
 import { ref } from 'vue';
 import { useI18n } from '@n8n/i18n';
-import { getParentNodes, mapConnectionsByDestination } from 'n8n-workflow';
 
 import { useEvaluationsWizardSidepanelStore } from '../wizardSidepanel.store';
 import { useToast } from '@/app/composables/useToast';
 import { useTelemetry } from '@/app/composables/useTelemetry';
 import { useRootStore } from '@n8n/stores/useRootStore';
 import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store';
-import { useNodeTypesStore } from '@/app/stores/nodeTypes.store';
 import {
-	addDataTableColumnApi,
-	createDataTableApi,
-	deleteDataTableApi,
 	deleteDataTableRowsApi,
-	fetchDataTablesApi,
 	getDataTableRowsApi,
 	insertDataTableRowApi,
 	updateDataTableRowsApi,
@@ -22,13 +16,8 @@ import type {
 	DataTableColumnCreatePayload,
 	DataTableRow,
 } from '@/features/core/dataTable/dataTable.types';
-import {
-	createEvaluationConfig,
-	deleteEvaluationConfig,
-	listEvaluationConfigs,
-	updateEvaluationConfig,
-} from '../evaluation.api';
-import type { EvaluationConfigDto, UpsertEvaluationConfigDto } from '@n8n/api-types';
+import { listEvaluationConfigs } from '../evaluation.api';
+import type { UpsertEvaluationConfigDto } from '@n8n/api-types';
 import { useEvaluationStore } from '../evaluation.store';
 import { useSliceInputs } from './useSliceInputs';
 import {
@@ -37,6 +26,12 @@ import {
 	TEST_CASE_NAME_COLUMN,
 } from '../evaluation.constants';
 import { buildEvaluationConfigDto } from './buildEvaluationConfigDto';
+import {
+	numericRowId,
+	stripBookkeeping,
+	useEvaluationPersistenceHelpers,
+	type RowMutation,
+} from './useEvaluationPersistenceHelpers';
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -45,15 +40,19 @@ import { buildEvaluationConfigDto } from './buildEvaluationConfigDto';
 export function useTestCasePersistence() {
 	const wizardStore = useEvaluationsWizardSidepanelStore();
 	const workflowDocumentStore = injectWorkflowDocumentStore();
-	const nodeTypesStore = useNodeTypesStore();
 	const rootStore = useRootStore();
 	const toast = useToast();
 	const locale = useI18n();
 	const telemetry = useTelemetry();
 	const sliceInputs = useSliceInputs();
 	const evaluationStore = useEvaluationStore();
+	const { ensureConfig, ensureDataTable, rollback, resolveSlice, showPersistError } =
+		useEvaluationPersistenceHelpers();
 
 	const isPersisting = ref(false);
+	// Set when a save is requested while one is already running, so the in-flight
+	// save runs one more pass afterwards instead of dropping the newer edit.
+	let saveRerunRequested = false;
 
 	type PersistCaseResult =
 		| { ok: true; configId: string; resolvedIndex: number; isNewCase: boolean }
@@ -110,10 +109,7 @@ export function useTestCasePersistence() {
 		const tableName = getCanonicalEvaluationName(wf.name);
 		const configName = tableName;
 		let createdTableId: string | undefined;
-		let rowMutation:
-			| { kind: 'insert'; tableId: string; rowId?: number }
-			| { kind: 'update'; tableId: string; rowId: number; priorData: DataTableRow }
-			| undefined;
+		let rowMutation: RowMutation | undefined;
 		let createdConfigId: string | undefined;
 		let priorConfigSnapshot: { id: string; payload: UpsertEvaluationConfigDto } | undefined;
 
@@ -212,10 +208,24 @@ export function useTestCasePersistence() {
 	 * swallowed — suitable for debounced auto-save.
 	 */
 	async function saveCase(opts?: { silent?: boolean }): Promise<boolean> {
-		if (isPersisting.value) return false;
+		// A save already in flight: don't drop this edit — flag a follow-up pass so
+		// the latest store values get persisted once the current one settles. This
+		// call returns false (it didn't persist), but the re-run reads up-to-date
+		// store state, so a rapid edit isn't lost when navigating away.
+		if (isPersisting.value) {
+			saveRerunRequested = true;
+			return false;
+		}
 		isPersisting.value = true;
+		// About to snapshot the current state; only a request raised from here on
+		// is a genuine follow-up, so clear any stale flag left by a prior run.
+		saveRerunRequested = false;
 		try {
-			const result = await persistCase();
+			let result = await persistCase();
+			while (saveRerunRequested) {
+				saveRerunRequested = false;
+				result = await persistCase();
+			}
 			if (!result.ok) {
 				if (!opts?.silent) showPersistError(result.error);
 				return false;
@@ -442,245 +452,5 @@ export function useTestCasePersistence() {
 		}
 	}
 
-	// ---------------------------------------------------------------------------
-	// Private helpers (copied from useWizardPersistence to avoid modifying it)
-	// ---------------------------------------------------------------------------
-
-	type EnsureConfigResult =
-		| { created: true; id: string }
-		| { created: false; id: string; priorPayload: UpsertEvaluationConfigDto };
-
-	async function ensureConfig(
-		workflowId: string,
-		dto: UpsertEvaluationConfigDto,
-	): Promise<EnsureConfigResult> {
-		const configs = await listEvaluationConfigs(rootStore.restApiContext, workflowId);
-		const existing = configs.find((c) => c.name === dto.name);
-		if (!existing) {
-			const created = await createEvaluationConfig(rootStore.restApiContext, workflowId, dto);
-			return { created: true, id: created.id };
-		}
-		const priorPayload = toUpsertPayload(existing);
-		const updated = await updateEvaluationConfig(
-			rootStore.restApiContext,
-			workflowId,
-			existing.id,
-			dto,
-		);
-		return { created: false, id: updated.id, priorPayload };
-	}
-
-	function toUpsertPayload(config: EvaluationConfigDto): UpsertEvaluationConfigDto {
-		const base = {
-			name: config.name,
-			startNodeName: config.startNodeName,
-			endNodeName: config.endNodeName,
-			metrics: config.metrics,
-		};
-		if (config.datasetSource === 'data_table') {
-			return { ...base, datasetSource: 'data_table', datasetRef: config.datasetRef };
-		}
-		return { ...base, datasetSource: 'google_sheets', datasetRef: config.datasetRef };
-	}
-
-	type EnsureDataTableResult = { id: string; created: boolean };
-
-	async function ensureDataTable(
-		baseName: string,
-		projectId: string,
-		required: DataTableColumnCreatePayload[],
-	): Promise<EnsureDataTableResult> {
-		const PAGE = 100;
-		const matches: Array<{ id: string; columns: Array<{ name: string }>; name: string }> = [];
-		let skip = 0;
-		const MAX_ITERATIONS = 50;
-		for (let i = 0; i < MAX_ITERATIONS; i++) {
-			const list = await fetchDataTablesApi(
-				rootStore.restApiContext,
-				projectId,
-				{ skip, take: PAGE },
-				{ name: baseName, projectId },
-			);
-			for (const table of list.data) matches.push(table);
-			if (list.data.length < PAGE || skip + PAGE >= list.count) break;
-			skip += PAGE;
-		}
-
-		const existing = matches.find((t) => t.name === baseName);
-		if (existing) {
-			const have = new Set(existing.columns.map((c) => c.name));
-			const missing = required.filter((c) => !have.has(c.name));
-			for (const column of missing) {
-				await addDataTableColumnApi(rootStore.restApiContext, existing.id, projectId, column);
-			}
-			return { id: existing.id, created: false };
-		}
-
-		const created = await createDataTableApi(
-			rootStore.restApiContext,
-			baseName,
-			projectId,
-			required,
-		);
-		return { id: created.id, created: true };
-	}
-
-	async function rollback(
-		projectId: string,
-		workflowId: string,
-		state: {
-			createdTableId?: string;
-			rowMutation?:
-				| { kind: 'insert'; tableId: string; rowId?: number }
-				| { kind: 'update'; tableId: string; rowId: number; priorData: DataTableRow };
-			createdConfigId?: string;
-			priorConfigSnapshot?: { id: string; payload: UpsertEvaluationConfigDto };
-		},
-	): Promise<void> {
-		const logRollbackFailure = (step: string, error: unknown) => {
-			console.error(`[evaluations] rollback ${step} failed`, error);
-		};
-
-		if (state.createdConfigId) {
-			try {
-				await deleteEvaluationConfig(rootStore.restApiContext, workflowId, state.createdConfigId);
-			} catch (error) {
-				logRollbackFailure('delete config', error);
-			}
-		} else if (state.priorConfigSnapshot) {
-			try {
-				await updateEvaluationConfig(
-					rootStore.restApiContext,
-					workflowId,
-					state.priorConfigSnapshot.id,
-					state.priorConfigSnapshot.payload,
-				);
-			} catch (error) {
-				logRollbackFailure('restore prior config', error);
-			}
-		}
-
-		let tableDeleted = false;
-		if (state.createdTableId) {
-			try {
-				await deleteDataTableApi(rootStore.restApiContext, state.createdTableId, projectId);
-				tableDeleted = true;
-			} catch (error) {
-				logRollbackFailure('delete data table', error);
-			}
-		}
-		if (!tableDeleted && state.rowMutation) {
-			const mutation = state.rowMutation;
-			if (mutation.kind === 'insert' && mutation.rowId !== undefined) {
-				try {
-					await deleteDataTableRowsApi(
-						rootStore.restApiContext,
-						mutation.tableId,
-						[mutation.rowId],
-						projectId,
-					);
-				} catch (error) {
-					logRollbackFailure('delete data table row', error);
-				}
-			} else if (mutation.kind === 'update') {
-				try {
-					await updateDataTableRowsApi(
-						rootStore.restApiContext,
-						mutation.tableId,
-						mutation.rowId,
-						mutation.priorData,
-						projectId,
-					);
-				} catch (error) {
-					logRollbackFailure('restore prior data table row', error);
-				}
-			}
-		}
-	}
-
-	type SliceResolution =
-		| { ok: true; upstreamNodeName: string; startNodeName: string; endNodeName: string }
-		| { ok: false; reason: string };
-
-	function resolveSlice(): SliceResolution {
-		const wf = workflowDocumentStore.value;
-		const connections = wf?.connectionsBySourceNode ?? {};
-		const allNodes = wf?.allNodes ?? [];
-		const byDest = mapConnectionsByDestination(connections);
-
-		if (!wizardStore.isSliceMode) {
-			const aiNode = wizardStore.aiNodeName;
-			if (!aiNode) return { ok: false, reason: 'Pick an AI node to evaluate' };
-
-			const triggerNames = new Set(
-				allNodes.filter((n) => nodeTypesStore.isTriggerNode(n.type)).map((n) => n.name),
-			);
-			if (triggerNames.size === 0) return { ok: false, reason: 'Workflow has no trigger' };
-
-			const ancestors = getParentNodes(byDest, aiNode, 'main');
-			const chain = [aiNode, ...ancestors];
-			let startNodeName: string | undefined;
-			let upstreamNodeName: string | undefined;
-			for (const candidate of chain) {
-				if (triggerNames.has(candidate)) continue;
-				const parents = getParentNodes(byDest, candidate, 'main', 1);
-				if (parents.length === 1 && triggerNames.has(parents[0])) {
-					startNodeName = candidate;
-					upstreamNodeName = parents[0];
-					break;
-				}
-			}
-			if (!startNodeName || !upstreamNodeName) {
-				return {
-					ok: false,
-					reason: `Couldn't trace AI node "${aiNode}" back to a trigger`,
-				};
-			}
-			return {
-				ok: true,
-				upstreamNodeName,
-				startNodeName,
-				endNodeName: aiNode,
-			};
-		}
-
-		const start = wizardStore.startNodeName;
-		const end = wizardStore.endNodeName;
-		if (!start || !end) return { ok: false, reason: 'Pick a start and end node for the slice' };
-
-		const parents = getParentNodes(byDest, start, 'main', 1);
-		if (parents.length !== 1) {
-			return {
-				ok: false,
-				reason: `Start node "${start}" must have exactly one upstream node (found ${parents.length})`,
-			};
-		}
-		return { ok: true, upstreamNodeName: parents[0], startNodeName: start, endNodeName: end };
-	}
-
-	function showPersistError(error: unknown) {
-		toast.showError(error, locale.baseText('evaluations.wizardSidepanel.step2.persistError'));
-	}
-
 	return { persistAndRunCase, saveCase, runAll, saveConfig, deleteCase, isPersisting };
-}
-
-// ---------------------------------------------------------------------------
-// Module-level pure helpers (no closure dependencies)
-// ---------------------------------------------------------------------------
-
-function numericRowId(id: unknown): number | undefined {
-	if (typeof id === 'number') return id;
-	if (typeof id === 'string' && /^\d+$/.test(id)) return Number(id);
-	return undefined;
-}
-
-// Bookkeeping columns (id/createdAt/updatedAt) are rejected by the update API.
-function stripBookkeeping(row: DataTableRow): DataTableRow {
-	const out: DataTableRow = {};
-	for (const [k, v] of Object.entries(row)) {
-		if (k === 'id' || k === 'createdAt' || k === 'updatedAt') continue;
-		out[k] = v;
-	}
-	return out;
 }

@@ -678,6 +678,45 @@ describe('useTestCasePersistence', () => {
 		});
 	});
 
+	describe('saveCase coalescing', () => {
+		it('re-runs the persist once when a save is requested mid-flight, not dropping the edit', async () => {
+			setupHappyPath();
+			mocks.activeRowIndex = null;
+			mocks.getDataTableRowsApi.mockResolvedValue({ data: [], count: 0 });
+			mocks.insertDataTableRowApi.mockResolvedValue([{ id: 0 }]);
+
+			// Hang the first persist at the data-table lookup; release it on demand.
+			let releaseFirst!: () => void;
+			let calls = 0;
+			mocks.fetchDataTablesApi.mockImplementation(async () => {
+				calls += 1;
+				if (calls === 1) {
+					await new Promise<void>((resolve) => {
+						releaseFirst = resolve;
+					});
+				}
+				return {
+					data: [{ id: 'tbl-1', name: 'Evaluation: My Workflow', columns: [{ name: 'input' }] }],
+					count: 1,
+				};
+			});
+
+			const { saveCase } = useTestCasePersistence();
+
+			const first = saveCase({ silent: true });
+			// A second edit lands while the first save is still in flight.
+			const second = await saveCase({ silent: true });
+			// The guard returns false, but the edit is not lost — a re-run is queued.
+			expect(second).toBe(false);
+
+			releaseFirst();
+			expect(await first).toBe(true);
+
+			// The queued re-run means the persist flow executed twice in total.
+			expect(mocks.insertDataTableRowApi).toHaveBeenCalledTimes(2);
+		});
+	});
+
 	describe('deleteCase', () => {
 		it('deletes the row and emits telemetry', async () => {
 			mocks.listEvaluationConfigs.mockResolvedValue([

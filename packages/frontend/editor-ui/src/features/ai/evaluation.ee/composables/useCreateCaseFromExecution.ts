@@ -4,6 +4,7 @@ import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store
 import { useTelemetry } from '@/app/composables/useTelemetry';
 import { useEvaluationsWizardSidepanelStore } from '../wizardSidepanel.store';
 import { readFirstOutputItem } from './useSliceInputs';
+import { useUserExecutions } from './useUserExecutions';
 import { extractAnswerText } from '../evaluation.utils';
 
 /**
@@ -18,6 +19,7 @@ export function useCreateCaseFromExecution() {
 	const executionsStore = useExecutionsStore();
 	const workflowDocumentStore = injectWorkflowDocumentStore();
 	const telemetry = useTelemetry();
+	const { fetchLatestUserExecution } = useUserExecutions();
 
 	function createFromExecution(execution: IExecutionResponse): void {
 		// Reset the form, then let useSliceInputs resolve inputs from this
@@ -27,7 +29,7 @@ export function useCreateCaseFromExecution() {
 		wizardStore.setSeedExecution(execution);
 
 		// Prefill the expected answer from the end node's output.
-		const endNode = wizardStore.isSliceMode ? wizardStore.endNodeName : wizardStore.aiNodeName;
+		const endNode = wizardStore.answerNodeName;
 		const runData = execution.data?.resultData?.runData;
 		const answer =
 			endNode && runData ? extractAnswerText(readFirstOutputItem(runData, endNode)) : '';
@@ -73,15 +75,8 @@ export function useCreateCaseFromExecution() {
 	 * infer the input field shape. Null when the workflow has no such run.
 	 */
 	async function resolveLastUserExecution(): Promise<IExecutionResponse | null> {
-		const workflowId = workflowDocumentStore.value?.workflowId;
-		if (!workflowId) return null;
 		try {
-			const list = await executionsStore.fetchExecutions({ status: ['success'], workflowId });
-			const candidate = list.results.find(
-				(e) => e.mode !== 'evaluation' && typeof e.id === 'string',
-			);
-			if (!candidate?.id) return null;
-			return (await executionsStore.fetchExecution(candidate.id)) ?? null;
+			return await fetchLatestUserExecution();
 		} catch {
 			return null;
 		}

@@ -87,6 +87,11 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 		// NOT cleared by resetState — it's bookkeeping, not wizard content.
 		const lastWorkflowId = ref<string>('');
 
+		// The node whose output is a case's answer.
+		const answerNodeName = computed(() =>
+			isSliceMode.value ? endNodeName.value || '' : aiNodeName.value || '',
+		);
+
 		function resetState() {
 			activeStep.value = 0;
 			// Correctness is pre-selected for every fresh wizard ("we've selected it
@@ -313,6 +318,7 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 			isCustomCheckModalOpen,
 			activeRunId,
 			lastWorkflowId,
+			answerNodeName,
 			open,
 			close,
 			toggle,

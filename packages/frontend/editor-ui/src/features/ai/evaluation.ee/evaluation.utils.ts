@@ -356,6 +356,24 @@ export function formatDuration(ms: number | undefined): string {
 	return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
 }
 
+// Short local date + 24h time, e.g. "May 4 18:04". `withSeconds` adds seconds
+// and a comma separator ("May 4, 18:04:05") for surfaces that must disambiguate
+// runs down to the second (the execution picker).
+export function formatShortDateTime(
+	value: string | number | Date,
+	options: { withSeconds?: boolean } = {},
+): string {
+	const d = new Date(value);
+	const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+	const time = d.toLocaleTimeString(undefined, {
+		hour: '2-digit',
+		minute: '2-digit',
+		...(options.withSeconds ? { second: '2-digit' } : {}),
+		hour12: false,
+	});
+	return options.withSeconds ? `${date}, ${time}` : `${date} ${time}`;
+}
+
 // Duration in ms between two ISO timestamps, or undefined if either is missing.
 export function computeDurationMs(
 	startIso: string | undefined,

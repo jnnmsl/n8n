@@ -9,7 +9,6 @@ import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store
 import { useWorkflowsStore } from '@/app/stores/workflows.store';
 import { useNodeCreatorStore } from '@/features/shared/nodeCreator/nodeCreator.store';
 import { NODE_CREATOR_OPEN_SOURCES } from '@/app/constants';
-import { useExecutionsStore } from '@/features/execution/executions/executions.store';
 import type { IExecutionResponse } from '@/features/execution/executions/executions.types';
 
 import { useEvaluationsWizardSidepanelStore } from '../../wizardSidepanel.store';
@@ -20,6 +19,7 @@ import { useRunEvalWorkflow } from '../../composables/useRunEvalWorkflow';
 import { useDefaultJudgeSelection } from '../../composables/useDefaultJudgeSelection';
 import { useWizardHydration } from '../WizardSidepanel/useWizardHydration';
 import { useCreateCaseFromExecution } from '../../composables/useCreateCaseFromExecution';
+import { useUserExecutions } from '../../composables/useUserExecutions';
 import { LLM_JUDGE_METRIC_KEYS } from '../../evaluation.constants';
 import TestCaseList from './TestCaseList.vue';
 import TestCaseDetail from './TestCaseDetail.vue';
@@ -30,7 +30,7 @@ const evaluationStore = useEvaluationStore();
 const workflowDocumentStore = injectWorkflowDocumentStore();
 const workflowsStore = useWorkflowsStore();
 const nodeCreatorStore = useNodeCreatorStore();
-const executionsStore = useExecutionsStore();
+const { fetchLatestUserExecution } = useUserExecutions();
 const locale = useI18n();
 
 const { viewMode, judgeSelectionByMetric } = storeToRefs(wizardStore);
@@ -119,20 +119,8 @@ watch(
 // Skip evaluation runs — after a few sessions, lastSuccessfulExecution would
 // always be the compiled eval workflow, not the user's graph.
 async function loadFallbackUserExecution() {
-	const workflowId = workflowDocumentStore.value?.workflowId;
-	if (!workflowId) return;
 	try {
-		const list = await executionsStore.fetchExecutions({
-			status: ['success'],
-			workflowId,
-		});
-		const candidate = list.results.find((e) => e.mode !== 'evaluation' && typeof e.id === 'string');
-		if (!candidate?.id) {
-			fallbackUserExecution.value = null;
-			return;
-		}
-		const full = await executionsStore.fetchExecution(candidate.id);
-		fallbackUserExecution.value = full ?? null;
+		fallbackUserExecution.value = await fetchLatestUserExecution();
 	} catch {
 		fallbackUserExecution.value = null;
 	}

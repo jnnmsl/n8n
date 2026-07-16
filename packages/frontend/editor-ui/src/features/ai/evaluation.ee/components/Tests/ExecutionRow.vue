@@ -10,7 +10,7 @@ import { useExecutionsStore } from '@/features/execution/executions/executions.s
 import type { IExecutionResponse } from '@/features/execution/executions/executions.types';
 import { useEvaluationsWizardSidepanelStore } from '../../wizardSidepanel.store';
 import { readFirstOutputItem, readFirstInputItemViaGraph } from '../../composables/useSliceInputs';
-import { stringifyValue } from '../../evaluation.utils';
+import { formatShortDateTime, stringifyValue } from '../../evaluation.utils';
 
 const props = defineProps<{
 	execution: ExecutionSummary;
@@ -38,15 +38,7 @@ const isManual = computed(() => props.execution.mode === 'manual');
 const dateLabel = computed(() => {
 	const started = props.execution.startedAt;
 	if (!started) return props.execution.id;
-	const d = new Date(started);
-	const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-	const time = d.toLocaleTimeString(undefined, {
-		hour: '2-digit',
-		minute: '2-digit',
-		second: '2-digit',
-		hour12: false,
-	});
-	return `${date}, ${time}`;
+	return formatShortDateTime(started, { withSeconds: true });
 });
 
 async function toggle() {

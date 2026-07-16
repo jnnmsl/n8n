@@ -5,33 +5,26 @@ import { useI18n } from '@n8n/i18n';
 import type { ExecutionSummary } from 'n8n-workflow';
 
 import { useEvaluationsWizardSidepanelStore } from '../../wizardSidepanel.store';
-import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store';
-import { useExecutionsStore } from '@/features/execution/executions/executions.store';
 import { useToast } from '@/app/composables/useToast';
 import { useCreateCaseFromExecution } from '../../composables/useCreateCaseFromExecution';
+import { useUserExecutions } from '../../composables/useUserExecutions';
 import ExecutionRow from './ExecutionRow.vue';
 
 const MAX_EXECUTION_CANDIDATES = 20;
 
 const locale = useI18n();
 const wizardStore = useEvaluationsWizardSidepanelStore();
-const workflowDocumentStore = injectWorkflowDocumentStore();
-const executionsStore = useExecutionsStore();
 const toast = useToast();
 const { createFromExecutionId, createManualCase } = useCreateCaseFromExecution();
+const { fetchUserExecutionCandidates } = useUserExecutions();
 
 // ─── Executions to base a test case on ───────────────────────────────────────
 
 const executionCandidates = ref<ExecutionSummary[]>([]);
 
 async function fetchExecutionCandidates() {
-	const workflowId = workflowDocumentStore.value?.workflowId;
-	if (!workflowId) return;
 	try {
-		const list = await executionsStore.fetchExecutions({ status: ['success'], workflowId });
-		executionCandidates.value = list.results
-			.filter((e) => e.mode !== 'evaluation' && typeof e.id === 'string')
-			.slice(0, MAX_EXECUTION_CANDIDATES);
+		executionCandidates.value = await fetchUserExecutionCandidates(MAX_EXECUTION_CANDIDATES);
 	} catch (error) {
 		console.warn('[TestCaseList] failed to load execution candidates', error);
 	}

@@ -37,17 +37,24 @@ export function useWizardHydration() {
 	const locale = useI18n();
 
 	const isHydrating = ref(false);
-	// Dedupe concurrent hydrate() calls onto one promise. Per-instance (not module
-	// scope) so it resets on remount/workflow switch — a shared guard would let
-	// workflow A's in-flight hydrate satisfy workflow B's call and leave B unhydrated.
+	// Dedupe concurrent hydrate() calls onto one promise, keyed by the workflow it
+	// runs for. A call for a different workflow must NOT reuse an in-flight run —
+	// that would resolve without hydrating the new workflow and let the old run's
+	// rows land on it.
 	let inFlight: Promise<void> | null = null;
+	let inFlightWorkflowId: string | undefined;
 
 	async function hydrate(): Promise<void> {
-		if (!inFlight) {
-			inFlight = doHydrate().finally(() => {
-				inFlight = null;
-			});
+		const workflowId = workflowDocumentStore.value?.workflowId;
+		if (inFlight && inFlightWorkflowId === workflowId) {
+			await inFlight;
+			return;
 		}
+		inFlightWorkflowId = workflowId;
+		inFlight = doHydrate().finally(() => {
+			inFlight = null;
+			inFlightWorkflowId = undefined;
+		});
 		await inFlight;
 	}
 
@@ -61,9 +68,16 @@ export function useWizardHydration() {
 		// spurious error toast. Start blank instead.
 		if (workflowsStore.isNewWorkflow) return;
 
+		// The active workflow can change while a request is in flight (the pane
+		// stays mounted across switches). Discard results fetched for the workflow
+		// we started on — applying them would populate the new workflow with the
+		// old one's config and rows.
+		const isStale = () => workflowDocumentStore.value?.workflowId !== workflowId;
+
 		isHydrating.value = true;
 		try {
 			const configs = await listEvaluationConfigs(rootStore.restApiContext, workflowId);
+			if (isStale()) return;
 			const canonical = getCanonicalEvaluationName(wf.name);
 			const config = configs.find((c) => c.name === canonical) ?? configs[configs.length - 1];
 			if (!config) return;
@@ -78,6 +92,7 @@ export function useWizardHydration() {
 						projectId,
 						{ take: MAX_DATASET_ROWS },
 					);
+					if (isStale()) return;
 					applyDatasetRowsToStore(rows.data);
 				} catch (error) {
 					console.warn('[evaluations wizard] failed to hydrate dataset rows', error);

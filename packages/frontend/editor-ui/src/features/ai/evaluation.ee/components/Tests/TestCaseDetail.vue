@@ -113,13 +113,23 @@ function onCaseMenu(action: string) {
 }
 
 async function handleBack() {
-	// Flush a pending edit so the case survives navigating away before the
-	// debounced auto-save has fired.
-	if (hasUnsavedEdits.value) {
-		hasUnsavedEdits.value = false;
-		await saveCase({ silent: true });
-	}
+	await flushPendingSave();
 	wizardStore.openList();
+}
+
+// Flush a pending edit so the current case survives navigating away before the
+// debounced auto-save has fired. Clearing the flag first stops the queued save
+// from re-firing (it no-ops on a cleared flag) and, on the create path, from
+// inserting this form as a stray row once `activeRowIndex` becomes null.
+async function flushPendingSave() {
+	if (!hasUnsavedEdits.value) return;
+	hasUnsavedEdits.value = false;
+	await saveCase({ silent: true });
+}
+
+async function handleCreateCase() {
+	await flushPendingSave();
+	wizardStore.openCreate();
 }
 
 async function handleDelete() {
@@ -232,7 +242,7 @@ async function handleRun() {
 				variant="outline"
 				size="xsmall"
 				data-test-id="tests-detail-create-case"
-				@click="wizardStore.openCreate()"
+				@click="handleCreateCase"
 			>
 				{{ locale.baseText('evaluations.tests.results.createCase') }}
 			</N8nButton>
