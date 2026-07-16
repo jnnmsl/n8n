@@ -65,15 +65,9 @@ export function useWizardHydration() {
 		const workflowId = wf?.workflowId;
 		const projectId = wf?.homeProject?.id;
 		if (!workflowId || !projectId) return;
-		// A new/unsaved workflow has no persisted config to load; calling the API
-		// with its placeholder id 404s ("Workflow not found") and surfaces a
-		// spurious error toast. Start blank instead.
+
 		if (workflowsStore.isNewWorkflow) return;
 
-		// The active workflow can change while a request is in flight (the pane
-		// stays mounted across switches). Discard results fetched for the workflow
-		// we started on — applying them would populate the new workflow with the
-		// old one's config and rows.
 		const isStale = () => workflowDocumentStore.value?.workflowId !== workflowId;
 
 		isHydrating.value = true;
@@ -101,7 +95,8 @@ export function useWizardHydration() {
 				}
 			}
 
-			await restoreLastRun(workflowId);
+			if (isStale()) return;
+			await restoreLastRun(workflowId, isStale);
 		} catch (error) {
 			toast.showError(error, locale.baseText('evaluations.wizardSidepanel.hydrate.error'));
 		} finally {
@@ -109,14 +104,13 @@ export function useWizardHydration() {
 		}
 	}
 
-	// On a fresh (re)open of a configured eval, land on the results pane showing
-	// the most recent run instead of step 0. Skips when the user is already
-	// mid-flow (past step 0) or has a run pinned this session — e.g. after
-	// "Edit evals", which sends them to step 0 but keeps the run pinned.
-	async function restoreLastRun(workflowId: string): Promise<void> {
+	async function restoreLastRun(workflowId: string, isStale: () => boolean): Promise<void> {
 		if (wizardStore.activeStep !== 0 || wizardStore.activeRunId) return;
 		try {
 			await evaluationStore.fetchTestRuns(workflowId);
+			// A workflow switch during the fetch must not pin this (now previous)
+			// workflow's run onto the newly-active pane.
+			if (isStale()) return;
 			const runs = [...(evaluationStore.testRunsByWorkflowId[workflowId] ?? [])].sort(
 				(a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
 			);
@@ -150,8 +144,6 @@ export function useWizardHydration() {
 		wizardStore.customChecks = [];
 		for (const check of customChecks) wizardStore.addCustomCheck(check);
 
-		// Prefer single-AI-node mode when the saved end node still matches an
-		// AI root node; fall back to explicit slice names otherwise.
 		const aiNodeNames = new Set(aiRootNodes.value.map((n) => n.name));
 		if (aiNodeNames.has(config.endNodeName)) {
 			wizardStore.aiNodeName = config.endNodeName;
